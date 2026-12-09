@@ -1,0 +1,13 @@
+{
+  "name": "cowbell",
+  "version": "0.1.0",
+  "description": "Expose TeleAgent (星辰超级智能体) as a local OpenAI-compatible API, sharing the logged-in account",
+  "type": "module",
+  "bin": { "cowbell": "server.mjs" },
+  "engines": { "node": ">=22.19.0" },
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node tests/smoke.test.mjs"
+  },
+  "license": "MIT"
+}
