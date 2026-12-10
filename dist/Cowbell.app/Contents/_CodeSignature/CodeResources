@@ -4,18 +4,29 @@
 <dict>
 	<key>files</key>
 	<dict>
+		<key>Resources/AppIcon.icns</key>
+		<data>
+		btVPt7YJIyYTmUiPeK1A3SoDIe0=
+		</data>
 		<key>Resources/build-info.json</key>
 		<data>
-		x/rtevF+fb8uJg2mO0985bYnBP4=
+		ar+dHrL/XSe7I1MT+lJ3obaPmkE=
 		</data>
 	</dict>
 	<key>files2</key>
 	<dict>
+		<key>Resources/AppIcon.icns</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			1QIrZr5QYbhlxVqSesvhmQYRDkbBs4iEFrDlTBF/a7s=
+			</data>
+		</dict>
 		<key>Resources/build-info.json</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			2pBZSu76UnFrLesL64M7pG1iHRQ/Wyyzqr0WA7omc+I=
+			3fgzueJT5XUX0quRKkJl+OrKmMFbvmn8sJvIUNw57l4=
 			</data>
 		</dict>
 	</dict>

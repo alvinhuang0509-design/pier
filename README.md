@@ -7,7 +7,8 @@
 - 凭据优先读 TeleAgent.app 的 `token.json`，回退到 `~/.dsh/.credentials.yaml`（与 DSH 插件同一份存储）
 - 零第三方依赖（仅 Node.js 内置模块），也不需要 DSH 正在运行
 - 内置**串行 + 最小间隔**限流，保护账号不被风控
-- 一条命令装成 **launchd 常驻服务 + 菜单栏小图标**（崩溃自愈、开机自启；仓库自带预编译菜单栏程序，换机器无需编译）
+- 一条命令装成 **launchd 常驻服务 + 菜单栏小图标**（崩溃自愈、开机自启；仓库自带预编译 app，换机器无需编译）
+- 附带**可打开的窗口应用**（侧边栏五页：概览 / 凭据 / 模型 / 请求 / 设置）和按 HIG 绘制、由代码生成的 App 图标
 - **不用手填 token**：直接读 TeleAgent.app 自己的登录凭据，App 每天续期，bridge 每次请求重读
 
 ## 一条命令装好（新 mac）
@@ -202,7 +203,7 @@ plist 指向那份运行副本；改完工作区代码后再跑一次脚本即�
 | `~/Library/Application Support/cowbell/` | 运行副本（launchd 实际执行这份） |
 | `~/Library/LaunchAgents/com.hu.cowbell.plist` | 后台服务启动项（`RunAtLoad` + `KeepAlive`） |
 | `~/Library/LaunchAgents/com.hu.cowbell-menubar.plist` | 菜单栏程序启动项（登录自启） |
-| `~/Applications/Cowbell.app` | 菜单栏小程序（通用二进制，无第三方依赖） |
+| `~/Applications/Cowbell.app` | 菜单栏小程序 + 窗口应用（通用二进制，无第三方依赖） |
 | `~/.config/cowbell/safe-storage.key` | 0600，safeStorage 主密钥 |
 | `~/.config/cowbell/api-key` | 0600，客户端访问密钥（随机生成） |
 | `~/.config/cowbell/install-id` | 0600，本机稳定 install_id |
@@ -247,6 +248,60 @@ crash 后 launchd 会在 `ThrottleInterval`（10s）后自动拉起 —— 已�
 - 想看面板长什么样又不想占屏：`COWBELL_SNAPSHOT=/tmp/panel.png ./Cowbell.app/Contents/MacOS/Cowbell` 会离屏渲染一张 PNG 后退出。
 
 不想用 GUI 就 `--no-menubar`，或者直接 `--remove` 后只留后台服务。
+
+## 窗口应用（v1.2.0）
+
+菜单栏面板只适合快速扫一眼；要细看凭据、模型和请求记录时，用**主窗口**：
+
+- **打开方式**：菜单栏图标**左键**仍是面板；**右键**（或 Control + 左键）菜单里选「打开 Cowbell」。
+- 单独一个 `NSWindow`，标题栏显示 `Cowbell` 与当前 Base URL，可缩放 / 最小化 / 关闭，
+  默认 820×580、最小 720×520，位置和尺寸记在 `CowbellMainWindow`，下次打开回到原处。
+- 关掉窗口不退出程序（后台服务与菜单栏照常工作）；再点「打开 Cowbell」是新窗口。
+- 窗口打开期间同样每 15 秒刷新一次；窗口和面板都没开时只做 `/healthz` 轻量探测。
+
+![窗口应用：概览](docs/window.png)
+
+左侧竖排 5 页，右侧是选中页的内容：
+
+| 页 | 内容 |
+| --- | --- |
+| 概览 | 服务状态大标题 + 状态胶囊；Base URL / 凭据来源 / 凭据到期；请求计数（累计 / 失败 / 队列 / 限流）；运行时长 / 默认模型 / 端口；快捷操作（复制 Base URL、复制 API Key、重启服务） |
+| 凭据 | 上游凭据的来源、到期与可用性；本机 API Key 的掩码、复制、重新生成、复制完整配置 |
+| 模型 | 三个模型的定位与默认标记；能力（100K 上下文、16K 输出、SSE 流式、纯对话） |
+| 请求 | 最近请求表（时间 / 模型 / 流式 / 状态 / 耗时），失败行标红；仅显示本次启动以来 |
+| 设置 | 监听地址、配置文件位置、打开日志 / 打开配置目录 / 重启服务；版本与限流说明；退出 Cowbell |
+
+请求页长这样：
+
+![窗口应用：请求](docs/window-requests.png)
+
+想离屏看某页长什么样（不占屏、不需要录屏权限）：
+
+```bash
+COWBELL_WINDOW_SNAPSHOT=/tmp/win.png COWBELL_WINDOW_PAGE=requests \
+  ~/Applications/Cowbell.app/Contents/MacOS/Cowbell   # 渲染一张 PNG 后退出
+```
+
+`COWBELL_WINDOW_PAGE` 取 `overview` / `credential` / `models` / `requests` / `settings`。
+
+## 应用图标
+
+![Cowbell 图标](icon/AppIcon-1024.png)
+
+按 macOS Big Sur 之后的 HIG 画：1024×1024 画布、内容区 824×824 上下左右留白、
+连续曲率的 squircle（超椭圆 n=5）而不是普通圆角、单一主张色渐变 + 纯白字形，
+不加描边、不烘焙投影（阴影和圆角裁切交给系统）。
+
+- 字形是「牛铃」：提梁 + 钟身 + 加宽底沿 + 铃舌。
+- 图标由 `bin/make-icon.swift` 用 Core Graphics 直接画，**不依赖任何设计软件**：
+
+  ```bash
+  swift bin/make-icon.swift icon/            # 生成 icon/AppIcon.icns + AppIcon-1024.png
+  ```
+
+- `bin/build-menubar.sh` 会把 `icon/AppIcon.icns` 拷进 `Contents/Resources/` 并写
+  `CFBundleIconFile=AppIcon`，所以重新编译后 Finder / 程序坞 / 关于面板里显示的就是它。
+- 菜单栏顶部仍是模板化的单色小圆点（健康状态用颜色表达），不用彩色图标，避免抢视线。
 
 ## 换一台 Mac 部署
 

@@ -35,13 +35,21 @@ cat > "$APP/Contents/Info.plist" <<'PLISTEOF'
   <key>CFBundleIdentifier</key><string>com.hu.cowbell.menubar</string>
   <key>CFBundleExecutable</key><string>Cowbell</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.0.0</string>
-  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleShortVersionString</key><string>1.2.0</string>
+  <key>CFBundleVersion</key><string>2</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLISTEOF
+
+# 应用图标（icon/make-icon.swift 生成）
+if [ -f "$DIR/icon/AppIcon.icns" ]; then
+  cp "$DIR/icon/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
+else
+  echo "警告：缺少 icon/AppIcon.icns，先运行 bin/make-icon 相关流程生成" >&2
+fi
 
 # 记录编译所用的源码指纹，装机脚本据此判断预编译产物是否过期
 SWIFT_SHA="$(shasum -a 256 "$SRC" | cut -d' ' -f1)"

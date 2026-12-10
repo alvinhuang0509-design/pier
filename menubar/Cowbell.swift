@@ -80,6 +80,8 @@ final class BridgeModel: ObservableObject {
     @Published var keyMask = "—"
     @Published var keyExists = false
     @Published var notice: String?
+    /// 窗口应用当前选中的侧边栏页面
+    @Published var page = Page.overview
 
     /// 圆点颜色由健康状态驱动；AppDelegate 注册回调。
     var onHealthChange: ((Health) -> Void)?
@@ -658,14 +660,574 @@ struct PanelView: View {
     }
 }
 
+// MARK: - 窗口应用
+//
+// 菜单栏面板是「瞄一眼」的入口，这里的窗口是「看清楚、做操作」的主界面。
+// 遵循 macOS 常规窗口：左侧固定宽度侧边栏（透明底 + 选中态高亮），右侧内容区留白 24pt，
+// 卡片沿用面板的 4% 前景填充；只有一种强调色，其余是中性灰与语义色。
+
+enum Page: String, CaseIterable, Identifiable {
+    case overview, credential, models, requests, settings
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .overview: return "概览"
+        case .credential: return "凭据"
+        case .models: return "模型"
+        case .requests: return "请求"
+        case .settings: return "设置"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .overview: return "square.grid.2x2"
+        case .credential: return "key"
+        case .models: return "cpu"
+        case .requests: return "clock.arrow.circlepath"
+        case .settings: return "gearshape"
+        }
+    }
+}
+
+enum WinTok {
+    enum Sp {
+        static let s: CGFloat = 10
+        static let m: CGFloat = 16
+        static let l: CGFloat = 24
+    }
+
+    enum F {
+        static let screen = Font.system(size: 17, weight: .semibold)
+        static let title = Font.system(size: 13, weight: .semibold)
+        static let body = Font.system(size: 13)
+        static let caption = Font.system(size: 11)
+        static let mono = Font.system(size: 12, design: .monospaced)
+        static let monoSmall = Font.system(size: 11, design: .monospaced)
+    }
+}
+
+/// 把统计值转成人能读的文案（窗口与面板共用同一套口径）
+enum Fmt {
+    static func uptime(_ ms: Double) -> String {
+        let seconds = Int(ms / 1000)
+        let days = seconds / 86_400
+        let hours = (seconds % 86_400) / 3_600
+        let minutes = (seconds % 3_600) / 60
+        if days > 0 { return "\(days) 天 \(String(format: "%02d:%02d", hours, minutes))" }
+        if hours > 0 { return "\(hours) 小时 \(minutes) 分" }
+        return "\(minutes) 分钟"
+    }
+
+    static func expiry(_ ms: Double) -> String {
+        guard ms > 0 else { return "—" }
+        let date = Date(timeIntervalSince1970: ms / 1000)
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "yyyy-M-d HH:mm"
+        let days = (ms - Date().timeIntervalSince1970 * 1000) / 86_400_000
+        return "\(formatter.string(from: date)) · 剩余 \(String(format: "%.1f", days)) 天"
+    }
+
+    static func clock(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm:ss"
+        return formatter.string(from: date)
+    }
+}
+
+struct MainView: View {
+    @ObservedObject var model: BridgeModel
+
+    private struct ModelInfo {
+        let id: String
+        let name: String
+        let blurb: String
+    }
+
+    private static let models = [
+        ModelInfo(id: "chat-pro", name: "旗舰", blurb: "复杂推理与长文，最贵也最慢"),
+        ModelInfo(id: "chat-lite", name: "智能", blurb: "日常编码与问答的默认选择"),
+        ModelInfo(id: "chat-nano", name: "轻量", blurb: "分类、摘要等短平快任务"),
+    ]
+
+    var body: some View {
+        HStack(spacing: 0) {
+            sidebar
+            Divider()
+            detail
+        }
+        .frame(minWidth: 720, minHeight: 520)
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    // ---------------------------------------------------------- 侧边栏
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: Tok.Sp.s) {
+                CowbellMark()
+                    .frame(width: 18, height: 18)
+                Text("Cowbell")
+                    .font(WinTok.F.title)
+            }
+            .padding(.horizontal, WinTok.Sp.m)
+            .padding(.top, WinTok.Sp.l - 4)
+            .padding(.bottom, WinTok.Sp.m)
+
+            VStack(spacing: 2) {
+                ForEach(Page.allCases) { page in
+                    sideItem(page)
+                }
+            }
+            .padding(.horizontal, Tok.Sp.s)
+
+            Spacer(minLength: WinTok.Sp.m)
+
+            VStack(alignment: .leading, spacing: Tok.Sp.s) {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(statusTone.color)
+                        .frame(width: 6, height: 6)
+                    Text(statusText)
+                        .font(Tok.F.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Text(versionText)
+                    .font(Tok.F.caption)
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, WinTok.Sp.m)
+            .padding(.bottom, WinTok.Sp.m)
+        }
+        .frame(width: 196)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(Color(nsColor: .underPageBackgroundColor))
+    }
+
+    private func sideItem(_ page: Page) -> some View {
+        let selected = model.page == page
+        return Button {
+            model.page = page
+        } label: {
+            HStack(spacing: Tok.Sp.s) {
+                Image(systemName: page.symbol)
+                    .font(.system(size: 13, weight: .medium))
+                    .frame(width: 18, alignment: .leading)
+                Text(page.title)
+                    .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, Tok.Sp.s + 2)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(selected ? Color.accentColor.opacity(0.16) : Color.clear)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(selected ? Color.primary : Color.secondary)
+    }
+
+    // ---------------------------------------------------------- 内容区
+
+    private var detail: some View {
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: WinTok.Sp.m) {
+                Text(model.page.title)
+                    .font(WinTok.F.screen)
+                switch model.page {
+                case .overview: overviewPage
+                case .credential: credentialPage
+                case .models: modelsPage
+                case .requests: requestsPage
+                case .settings: settingsPage
+                }
+            }
+            .padding(WinTok.Sp.l)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(Color(nsColor: .textBackgroundColor))
+    }
+
+    private var overviewPage: some View {
+        VStack(alignment: .leading, spacing: WinTok.Sp.m) {
+            Card("状态") {
+                VStack(alignment: .leading, spacing: Tok.Sp.m) {
+                    HStack(alignment: .center, spacing: Tok.Sp.m) {
+                        CowbellMark()
+                            .frame(width: 44, height: 44)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(statusHeadline)
+                                .font(WinTok.F.title)
+                            Text(statusDetail)
+                                .font(Tok.F.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 0)
+                        Pill(text: statusText, tone: statusTone)
+                    }
+                    Divider().opacity(0.35)
+                    WideRow(label: "Base URL", value: bridgeURL + "/v1", mono: true)
+                    WideRow(label: "凭据来源", value: model.health.reachable ? model.health.source : "—", mono: true)
+                    WideRow(label: "凭据到期", value: Fmt.expiry(model.health.expiresAtMs),
+                            tone: expiryTone)
+                }
+            }
+
+            HStack(alignment: .top, spacing: WinTok.Sp.m) {
+                Card("请求") {
+                    VStack(spacing: Tok.Sp.s) {
+                        WideRow(label: "累计", value: totalText)
+                        WideRow(label: "失败", value: errorsText, tone: model.stats?.requests.errors ?? 0 > 0 ? .danger : nil)
+                        WideRow(label: "队列", value: queueText)
+                        WideRow(label: "限流", value: rateText)
+                    }
+                }
+                Card("运行") {
+                    VStack(spacing: Tok.Sp.s) {
+                        WideRow(label: "时长", value: uptimeText)
+                        WideRow(label: "默认模型", value: defaultModel)
+                        WideRow(label: "端口", value: portText, mono: true)
+                    }
+                }
+            }
+
+            Card("快捷操作") {
+                HStack(spacing: Tok.Sp.s) {
+                    ActionButton("复制 Base URL") { model.copyBaseURL() }
+                    ActionButton("复制 API Key") { model.copyAPIKey() }
+                    ActionButton("重启服务") { model.restartService() }
+                    Spacer(minLength: 0)
+                }
+            }
+        }
+    }
+
+    private var credentialPage: some View {
+        VStack(alignment: .leading, spacing: WinTok.Sp.m) {
+            Card("上游凭据") {
+                VStack(spacing: Tok.Sp.s) {
+                    WideRow(label: "来源", value: model.health.reachable ? model.health.source : "—", mono: true)
+                    WideRow(label: "到期", value: Fmt.expiry(model.health.expiresAtMs), tone: expiryTone)
+                    WideRow(label: "状态", value: model.health.ok ? "有效" : "异常",
+                            tone: model.health.ok ? .ok : .danger)
+                }
+            }
+
+            Card("本机 API Key") {
+                VStack(alignment: .leading, spacing: Tok.Sp.m) {
+                    HStack(spacing: Tok.Sp.s) {
+                        Text(model.keyMask)
+                            .font(WinTok.F.mono)
+                            .foregroundStyle(model.keyExists ? .primary : .secondary)
+                            .textSelection(.enabled)
+                        Spacer(minLength: Tok.Sp.s)
+                        ActionButton("复制") { model.copyAPIKey() }
+                    }
+                    HStack(spacing: Tok.Sp.s) {
+                        ActionButton("重新生成") { model.requestReset() }
+                        ActionButton("复制配置") { model.copyFullConfig() }
+                        Spacer(minLength: 0)
+                    }
+                    Text("客户端把 Key 填进 Authorization: Bearer；重新生成会让旧 Key 立刻失效。")
+                        .font(Tok.F.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private var modelsPage: some View {
+        VStack(alignment: .leading, spacing: WinTok.Sp.m) {
+            Card("可用模型") {
+                VStack(spacing: 0) {
+                    ForEach(Array(Self.models.enumerated()), id: \.offset) { index, item in
+                        if index > 0 { Divider().opacity(0.25) }
+                        HStack(alignment: .center, spacing: Tok.Sp.m) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: Tok.Sp.s) {
+                                    Text(item.name)
+                                        .font(WinTok.F.title)
+                                    Text(item.id)
+                                        .font(Tok.F.mono)
+                                        .foregroundStyle(.secondary)
+                                    if item.id == defaultModel {
+                                        Pill(text: "默认", tone: .accent)
+                                    }
+                                }
+                                Text(item.blurb)
+                                    .font(Tok.F.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.vertical, Tok.Sp.s)
+                    }
+                }
+            }
+            Card("能力") {
+                VStack(spacing: Tok.Sp.s) {
+                    WideRow(label: "上下文窗口", value: "100K tokens")
+                    WideRow(label: "单次输出", value: "16K tokens")
+                    WideRow(label: "流式", value: "支持 SSE")
+                    WideRow(label: "内置工具", value: "关闭（纯对话）")
+                }
+            }
+        }
+    }
+
+    private var requestsPage: some View {
+        Card("最近请求") {
+            VStack(spacing: 0) {
+                HStack(spacing: Tok.Sp.s) {
+                    Text("时间").frame(width: 70, alignment: .leading)
+                    Text("模型").frame(width: 90, alignment: .leading)
+                    Text("流式").frame(width: 44, alignment: .leading)
+                    Text("状态").frame(width: 50, alignment: .trailing)
+                    Text("耗时").frame(width: 60, alignment: .trailing)
+                    Spacer(minLength: 0)
+                }
+                .font(Tok.F.caption)
+                .foregroundStyle(.secondary)
+                .padding(.bottom, Tok.Sp.xs)
+
+                Divider().opacity(0.35)
+
+                if let stats = model.stats, !stats.recent.isEmpty {
+                    ForEach(Array(stats.recent.enumerated()), id: \.offset) { _, entry in
+                        HStack(spacing: Tok.Sp.s) {
+                            Text(Fmt.clock(entry.date))
+                                .frame(width: 70, alignment: .leading)
+                            Text(entry.model)
+                                .frame(width: 90, alignment: .leading)
+                            Text(entry.stream == true ? "是" : "否")
+                                .frame(width: 44, alignment: .leading)
+                                .foregroundStyle(.secondary)
+                            Text("\(entry.status)")
+                                .frame(width: 50, alignment: .trailing)
+                                .foregroundStyle(entry.failed ? Tone.danger.color : Tone.ok.color)
+                            Text("\(Int(entry.ms))ms")
+                                .frame(width: 60, alignment: .trailing)
+                                .foregroundStyle(.secondary)
+                            Spacer(minLength: 0)
+                        }
+                        .font(Tok.F.monoSmall)
+                        .padding(.vertical, 5)
+                        if entry.error != nil || entry.failed {
+                            HStack {
+                                Text(entry.error ?? "请求失败")
+                                    .font(Tok.F.caption)
+                                    .foregroundStyle(Tone.danger.color)
+                                    .lineLimit(2)
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.bottom, Tok.Sp.xs)
+                        }
+                    }
+                } else {
+                    Text(model.stats == nil ? "读取中…" : "暂无请求（自上次重启起）")
+                        .font(Tok.F.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.vertical, Tok.Sp.m)
+                }
+            }
+        }
+    }
+
+    private var settingsPage: some View {
+        VStack(alignment: .leading, spacing: WinTok.Sp.m) {
+            Card("服务") {
+                VStack(spacing: Tok.Sp.s) {
+                    WideRow(label: "监听", value: bridgeURL, mono: true)
+                    WideRow(label: "配置文件", value: confDir, mono: true)
+                    HStack(spacing: Tok.Sp.s) {
+                        ActionButton("打开日志") { model.openLogs() }
+                        ActionButton("打开配置目录") { model.openConfDir() }
+                        ActionButton("重启服务") { model.restartService() }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.top, Tok.Sp.xs)
+                }
+            }
+            Card("关于") {
+                VStack(spacing: Tok.Sp.s) {
+                    WideRow(label: "版本", value: versionText)
+                    WideRow(label: "限流", value: limitText)
+                    WideRow(label: "进程", value: model.stats == nil ? "—" : "运行中")
+                }
+            }
+            Divider().opacity(0.35)
+            HStack {
+                ActionButton("退出 Cowbell") { model.quit() }
+                Spacer(minLength: 0)
+            }
+        }
+    }
+
+    // ---------------------------------------------------------- 派生状态
+
+    private var statusText: String {
+        if !model.health.reachable { return "未响应" }
+        return model.health.ok ? "运行中" : "凭据异常"
+    }
+
+    private var statusTone: Tone {
+        if !model.health.reachable { return .danger }
+        return model.health.ok ? .ok : .warn
+    }
+
+    private var statusHeadline: String {
+        if !model.health.reachable { return "桥接服务没有响应" }
+        return model.health.ok ? "桥接服务在运行" : "上游凭据需要处理"
+    }
+
+    private var statusDetail: String {
+        if !model.health.reachable {
+            return "无法连接 \(bridgeURL)，检查进程或端口占用。"
+        }
+        return model.health.ok
+            ? "本机 OpenAI 兼容端点已就绪，客户端可直接接入。"
+            : "凭据已过期或失效，到「凭据」页重新生成上游登录。"
+    }
+
+    private var expiryTone: Tone? {
+        guard let days = model.health.expiresInDays else { return nil }
+        if days < 0 { return .danger }
+        if days < 3 { return .warn }
+        return nil
+    }
+
+    private var defaultModel: String {
+        model.stats?.default_model ?? "chat-pro"
+    }
+
+    private var portText: String {
+        String(URL(string: bridgeURL)?.port ?? 8642)
+    }
+
+    private var totalText: String {
+        guard let stats = model.stats else { return "—" }
+        return "\(stats.requests.total) 次"
+    }
+
+    private var errorsText: String {
+        guard let stats = model.stats else { return "—" }
+        return "\(stats.requests.errors) 次"
+    }
+
+    private var queueText: String {
+        guard let stats = model.stats else { return "—" }
+        return stats.requests.pending == 0 ? "空闲" : "\(stats.requests.pending) 个等待"
+    }
+
+    private var rateText: String {
+        guard let stats = model.stats else { return "串行 · ≥1500ms" }
+        return "串行 · ≥\(stats.rate.min_interval_ms)ms"
+    }
+
+    private var uptimeText: String {
+        guard let stats = model.stats else { return "—" }
+        return Fmt.uptime(stats.uptime_ms)
+    }
+
+    private var limitText: String {
+        "并发 1 · 间隔 ≥1500ms"
+    }
+
+    private var versionText: String {
+        if let bundle = Bundle.main.infoDictionary,
+           let short = bundle["CFBundleShortVersionString"] as? String,
+           let build = bundle["CFBundleVersion"] as? String {
+            return "v\(short) (\(build))"
+        }
+        return "v1.2.0"
+    }
+}
+
+/// 宽行：标签在左、值在右，值可以长（URL、路径）
+struct WideRow: View {
+    let label: String
+    let value: String
+    var mono = false
+    var tone: Tone?
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: WinTok.Sp.s) {
+            Text(label)
+                .font(WinTok.F.body)
+                .foregroundStyle(.secondary)
+                .frame(width: 96, alignment: .leading)
+            Text(value)
+                .font(mono ? WinTok.F.mono : WinTok.F.body)
+                .foregroundStyle(tone?.color ?? .primary)
+                .textSelection(.enabled)
+                .lineLimit(2)
+                .truncationMode(.middle)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+struct ActionButton: View {
+    let title: String
+    let action: () -> Void
+
+    init(_ title: String, action: @escaping () -> Void) {
+        self.title = title
+        self.action = action
+    }
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(Tok.F.body)
+                .padding(.horizontal, Tok.Sp.m)
+                .padding(.vertical, 6)
+                .background(
+                    RoundedRectangle(cornerRadius: Tok.R.control, style: .continuous)
+                        .fill(Color.primary.opacity(0.06))
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// 侧边栏与应用内的小牛铃：用 SF Symbols 的 bell 近似，和图标同色系
+struct CowbellMark: View {
+    var body: some View {
+        GeometryReader { geo in
+            let side = min(geo.size.width, geo.size.height)
+            ZStack {
+                RoundedRectangle(cornerRadius: side * 0.24, style: .continuous)
+                    .fill(
+                        LinearGradient(colors: [Color(red: 0.49, green: 0.69, blue: 1.0),
+                                                Color(red: 0.11, green: 0.31, blue: 0.82)],
+                                       startPoint: .top, endPoint: .bottom)
+                    )
+                Image(systemName: "bell.fill")
+                    .font(.system(size: side * 0.56, weight: .medium))
+                    .foregroundStyle(.white)
+            }
+        }
+    }
+}
+
 // MARK: - AppKit 外壳
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowDelegate {
     private var statusItem: NSStatusItem!
     private let popover = NSPopover()
     private let model = BridgeModel()
     private var timer: Timer?
     private var panel: NSHostingController<PanelView>!
+    private var mainWindow: NSWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -692,7 +1254,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
         timer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
             guard let self else { return }
-            self.model.refresh(refreshStats: self.popover.isShown)
+            let windowVisible = self.mainWindow?.isVisible ?? false
+            self.model.refresh(refreshStats: self.popover.isShown || windowVisible)
         }
 
         // 开发辅助：以 COWBELL_OPEN_PANEL=1 启动时自动展开面板，便于截图核对。
@@ -702,8 +1265,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             }
         }
 
-        // 开发辅助：COWBELL_SNAPSHOT=<png 路径> 时把面板自身渲染成 PNG 后退出，
-        // 用于不依赖录屏权限的视觉核对。
+        // 开发辅助：COWBELL_OPEN_WINDOW=1 启动时直接打开主窗口。
+        if ProcessInfo.processInfo.environment["COWBELL_OPEN_WINDOW"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                self?.showMainWindow()
+            }
+        }
+
+        // 开发辅助：COWBELL_WINDOW_SNAPSHOT=<png 路径> 时把主窗口渲染成 PNG 后退出，
+        // 用于不依赖录屏权限的视觉核对。COWBELL_WINDOW_PAGE 可指定要截哪一页。
+        if let path = ProcessInfo.processInfo.environment["COWBELL_WINDOW_SNAPSHOT"] {
+            if let name = ProcessInfo.processInfo.environment["COWBELL_WINDOW_PAGE"],
+               let page = Page(rawValue: name) {
+                model.page = page
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                self?.buildMainWindow()
+                self?.mainWindow?.orderFrontRegardless()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
+                    self?.writeWindowSnapshot(to: path)
+                    NSApp.terminate(nil)
+                }
+            }
+        }
+
+        // 开发辅助：COWBELL_SNAPSHOT=<png 路径> 时把面板自身渲染成 PNG 后退出。
         if let path = ProcessInfo.processInfo.environment["COWBELL_SNAPSHOT"] {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
                 self?.showPanel()
@@ -722,6 +1308,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         view.cacheDisplay(in: view.bounds, to: rep)
         guard let data = rep.representation(using: .png, properties: [:]) else { return }
         try? data.write(to: URL(fileURLWithPath: path))
+    }
+
+    private func writeWindowSnapshot(to path: String) {
+        guard let window = mainWindow, let view = window.contentView else { return }
+        view.layoutSubtreeIfNeeded()
+        let bounds = view.bounds
+        guard let rep = view.bitmapImageRepForCachingDisplay(in: bounds) else { return }
+        view.cacheDisplay(in: bounds, to: rep)
+        guard let data = rep.representation(using: .png, properties: [:]) else { return }
+        try? data.write(to: URL(fileURLWithPath: path))
+    }
+
+    // ---------------------------------------------------------- 主窗口
+
+    /// 主窗口只创建一次；关闭后下次点「打开 Cowbell」重新构建，保持内存干净。
+    private func buildMainWindow() {
+        if mainWindow != nil { return }
+
+        let root = MainView(model: model)
+        let controller = NSHostingController(rootView: root)
+        let window = NSWindow(contentViewController: controller)
+        window.title = "Cowbell"
+        window.subtitle = bridgeURL
+        window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+        window.titlebarAppearsTransparent = false
+        window.titleVisibility = .visible
+        window.isReleasedWhenClosed = false
+        window.contentMinSize = NSSize(width: 720, height: 520)
+        window.setContentSize(NSSize(width: 820, height: 580))
+        window.center()
+        window.setFrameAutosaveName("CowbellMainWindow")
+        window.delegate = self
+        mainWindow = window
+    }
+
+    @objc private func showMainWindow() {
+        buildMainWindow()
+        model.refresh(refreshStats: true)
+        NSApp.activate(ignoringOtherApps: true)
+        mainWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        // 关掉窗口后释放 SwiftUI 树，下次打开重新构建（LSUIElement 下应用本身仍在运行）
+        if (notification.object as? NSWindow) === mainWindow {
+            mainWindow?.contentViewController = nil
+            mainWindow = nil
+        }
     }
 
     @objc private func togglePanel() {
@@ -751,7 +1385,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func showContextMenu() {
         let menu = NSMenu()
-        menu.addItem(withTitle: "打开面板", action: #selector(showPanel), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "打开 Cowbell", action: #selector(showMainWindow), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "显示菜单栏面板", action: #selector(showPanel), keyEquivalent: "").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "复制 Base URL", action: #selector(copyBaseURL), keyEquivalent: "").target = self
         menu.addItem(withTitle: "退出 Cowbell", action: #selector(quit), keyEquivalent: "q").target = self
