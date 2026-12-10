@@ -81,6 +81,23 @@ try {
   });
   assert.equal(bad.status, 400);
 
+  // --- /admin/stats：需鉴权；结构稳定；不泄漏任何凭据字节
+  const statsNoAuth = await fetch(`${base}/admin/stats`);
+  assert.equal(statsNoAuth.status, 401);
+  const statsRes = await fetch(`${base}/admin/stats`, { headers: { Authorization: 'Bearer k' } });
+  assert.equal(statsRes.status, 200);
+  const stats = await statsRes.json();
+  assert.equal(stats.status, 'ok');
+  assert.equal(stats.rate.concurrency, 1);
+  assert.equal(stats.rate.min_interval_ms, 1500);
+  assert.equal(stats.default_model, 'chat-pro');
+  assert.equal(stats.credential.source, 'env:TELEAGENT_TOKEN');
+  assert.equal(typeof stats.uptime_ms, 'number');
+  assert.deepEqual(stats.requests, { total: 0, errors: 0, pending: 0 });
+  assert.ok(Array.isArray(stats.recent) && stats.recent.length === 0);
+  assert.ok(!JSON.stringify(stats).includes('t:a.b.c'), 'stats 不应泄漏 token');
+  assert.equal(stats.api_key, 'required');
+
   console.log('smoke ok');
 } finally {
   child.kill();

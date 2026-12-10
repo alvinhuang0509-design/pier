@@ -62,7 +62,8 @@ curl http://127.0.0.1:8642/v1/chat/completions \
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/healthz` | 存活与凭据状态（含 token 过期时间） |
+| GET | `/healthz` | 存活与凭据状态（含 token 过期时间），无需鉴权 |
+| GET | `/admin/stats` | 运行统计：请求数 / 错误数 / 队列 / 限流 / 最近 20 条请求（需 Bearer 密钥） |
 | GET | `/v1/models` | `chat-nano`（轻量）/ `chat-lite`（智能）/ `chat-pro`（旗舰），100K 上下文 / 16K 输出 |
 | POST | `/v1/chat/completions` | OpenAI 格式；支持 `stream:true`（SSE 透传）、`tools`、`max_tokens`、`temperature` |
 
@@ -214,7 +215,7 @@ crash 后 launchd 会在 `ThrottleInterval`（10s）后自动拉起 —— 已�
 
 > `--host` 默认就是 `127.0.0.1`，只监听本机回环。**不要**改成 `0.0.0.0` 而不设 `--api-key`。
 
-## 菜单栏小图标
+## 菜单栏面板
 
 装完后屏幕右上角菜单栏会有一个小圆点，颜色就是健康状态：
 
@@ -225,13 +226,26 @@ crash 后 launchd 会在 `ThrottleInterval`（10s）后自动拉起 —— 已�
 | 🟠 橙 | 端口通但凭据有问题（token 解不开 / 未登录） |
 | 🔴 红 | 服务没起来（端口不通） |
 
-点一下展开菜单（全部中文）：
+点一下展开面板（320×660，浅色简洁风，全部中文），从上到下五块：
 
-- 状态摘要（Base URL、模型、凭据来源、过期剩余天数、最近检查时间）
-- 复制 Base URL / 复制 API Key / 复制完整配置
-- 打开日志 / 打开配置目录 / 重启服务 / 退出
+![菜单栏面板](docs/panel.png)
 
-「复制 API Key」只把密钥写进剪贴板，**界面上不显示**。每 15 秒自动刷新一次状态。
+| 区块 | 内容 |
+| --- | --- |
+| 服务 | 状态、Base URL（可复制）、端口、限流、队列、运行时长 |
+| 凭据 | 来源（`app:token.json` / YAML / 环境变量）、到期时间与剩余天数（≤3 天转黄） |
+| 模型 | `chat-pro` 旗舰（默认）/ `chat-lite` 智能 / `chat-nano` 轻量，100K 窗口 · 16K 输出 |
+| 本机 API Key | 掩码显示 + 复制 / 重新生成 / 复制完整配置 |
+| 最近请求 | 最近 4 条的时间、模型、状态码、耗时；有失败时补一行错误计数 |
+
+底部一排：日志 / 配置 / 重启 / 退出。右键点图标是精简菜单（复制 Base URL、复制 API Key、日志、重启、退出）。
+
+- 面板可见时每 15 秒刷新一次；`/admin/stats` 只在面板打开时拉取，关掉就只剩 `/healthz` 轻量探测。
+- 密钥**只写剪贴板，界面不显示完整值**。
+- **「重新生成」只作用于本机**：重写 `~/.config/cowbell/api-key`（0600）并 `launchctl kickstart` 重启服务，
+  不触碰 TeleAgent 账号凭据、不向上游轮换任何东西；已填过旧密钥的客户端需要换成新密钥。
+- 想看面板长什么样又不想占屏：`COWBELL_SNAPSHOT=/tmp/panel.png ./Cowbell.app/Contents/MacOS/Cowbell` 会离屏渲染一张 PNG 后退出。
+
 不想用 GUI 就 `--no-menubar`，或者直接 `--remove` 后只留后台服务。
 
 ## 换一台 Mac 部署

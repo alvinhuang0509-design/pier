@@ -10,6 +10,7 @@
  *   GET  /healthz           存活/凭据状态
  *   GET  /v1/models          OpenAI 格式模型列表（chat-nano/lite/pro）
  *   POST /v1/chat/completions OpenAI 格式对话（支持 stream:true SSE 与非流式）
+ *   GET  /admin/stats        菜单栏面板用的运行统计（Bearer 鉴权，只读）
  *
  * 用法：
  *   node server.mjs [--port 8642] [--host 127.0.0.1] [--api-key SECRET]
@@ -43,6 +44,23 @@ const DEFAULT_MODEL = arg('default-model', 'chat-pro');
 const MIN_INTERVAL_MS = Number(arg('min-interval-ms', 1500));
 
 const KNOWN_MODELS = new Set(FALLBACK_MODELS.map((m) => m.id));
+
+// ------------------------------------------------------ runtime stats
+// 只驻留内存、只经 /admin/stats 读出（Bearer 鉴权）。不写盘，不记 prompt 内容。
+const BOOT_AT = Date.now();
+const stats = {
+  total: 0,
+  errors: 0,
+  pending: 0,   // 排队中 + 在飞请求数，用于面板展示限流压力
+  recent: [],   // 最近 20 条 { at, model, stream, status, ms, error? }
+};
+
+function recordRequest(entry) {
+  stats.total += 1;
+  if (entry.error) stats.errors += 1;
+  stats.recent.unshift(entry);
+  if (stats.recent.length > 20) stats.recent.length = 20;
+}
 
 // --------------------------------------------------- serialization queue
 // 风控要求：绝不并发。同一时刻最多一个推理请求在飞，且请求之间保持间隔。
@@ -200,6 +218,13 @@ async function handleChat(req, res, rawBody) {
   const bodyStr = JSON.stringify(body);
   const headers = buildInferHeaders({ credential, body: bodyStr, method: 'POST' });
 
+  const startedAt = Date.now();
+  stats.pending += 1;
+  const finish = (extra) => {
+    stats.pending = Math.max(0, stats.pending - 1);
+    recordRequest({ at: startedAt, model, stream: wantStream, ms: Date.now() - startedAt, ...extra });
+  };
+
   const result = await enqueue(async () => {
     const resp = await fetch(INFER_URL, {
       method: 'POST',
@@ -218,12 +243,15 @@ async function handleChat(req, res, rawBody) {
   }).catch((e) => e);
 
   if (result instanceof Error && result.reply) {
+    finish({ status: result.reply.status, error: result.reply.body?.error?.message || 'upstream error' });
     return sendJson(res, result.reply.status, result.reply.body);
   }
   if (result instanceof Error) {
+    finish({ status: 502, error: result.message });
     return sendJson(res, 502, { error: { message: `upstream fetch failed: ${result.message}`, type: 'server_error' } });
   }
 
+  finish({ status: 200 });
   if (wantStream) return streamPassthrough(result, res);
   const completion = await aggregateSse(result);
   return sendJson(res, 200, completion);
@@ -257,6 +285,26 @@ const server = createServer(async (req, res) => {
       });
     }
 
+    if (req.method === 'GET' && path === '/admin/stats') {
+      let cred = {};
+      try {
+        const { credential, expiresAtMs } = await resolveCredential();
+        cred = { source: credential.source, expires_at: expiresAtMs, ok: !expiresAtMs || expiresAtMs > Date.now() };
+      } catch (e) { cred = { ok: false, error: e.message }; }
+      return sendJson(res, 200, {
+        status: 'ok',
+        provider: PROVIDER_ID,
+        started_at: BOOT_AT,
+        uptime_ms: Date.now() - BOOT_AT,
+        requests: { total: stats.total, errors: stats.errors, pending: stats.pending },
+        recent: stats.recent,
+        rate: { concurrency: 1, min_interval_ms: MIN_INTERVAL_MS },
+        default_model: DEFAULT_MODEL,
+        api_key: API_KEY ? 'required' : 'disabled',
+        credential: cred,
+      });
+    }
+
     if (req.method === 'POST' && path === '/v1/chat/completions') {
       const raw = await readBody(req);
       return await handleChat(req, res, raw);
@@ -272,6 +320,7 @@ server.listen(PORT, HOST, () => {
   console.log(`[cowbell] listening on http://${HOST}:${PORT}/v1`);
   console.log(`  models endpoint : GET  /v1/models`);
   console.log(`  chat endpoint   : POST /v1/chat/completions`);
+  console.log(`  admin stats     : GET  /admin/stats (Bearer)`);
   console.log(`  api key         : ${API_KEY ? 'required (Bearer)' : 'disabled (open on this interface)'}`);
   console.log(`  rate control    : serial + >=${MIN_INTERVAL_MS}ms interval (账号风控保护，勿移除)`);
   if (HOST !== '127.0.0.1' && HOST !== 'localhost') {
