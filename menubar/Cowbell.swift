@@ -178,6 +178,14 @@ final class BridgeModel: ObservableObject {
     /// 窗口应用当前选中的侧边栏页面
     @Published var page = Page.overview
 
+    // ---------------------------------------------------------- 智能体页探测
+
+    /// 就绪态「智能体」页的探测结果。和引导扫描用的是同一套只读探测，
+    /// 但状态独立存放，避免打开页面就把引导流程的状态搅乱。
+    @Published var agentFindings: [AgentFinding] = []
+    @Published var agentScanning = false
+    @Published var agentScanned = false
+
     // ---------------------------------------------------------- 引导流程状态
 
     @Published var onboarding = false
@@ -207,6 +215,33 @@ final class BridgeModel: ObservableObject {
         fetchHealth()
         refreshKeyInfo()
         if refreshStats { fetchStats() }
+    }
+
+    /// 就绪态页面的扫描入口：只做存在性探测，不读凭据、不发请求。
+    func scanAgents() {
+        guard !agentScanning else { return }
+        agentScanning = true
+        let probes = AgentCatalog.probes
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var found: [AgentFinding] = []
+            for probe in probes {
+                if let hit = probe.detect() { found.append(hit) }
+            }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.agentFindings = found
+                self.agentScanning = false
+                self.agentScanned = true
+            }
+        }
+    }
+
+    var bridgedAgents: [AgentFinding] { agentFindings.filter { $0.bridged } }
+
+    var agentSummaryText: String {
+        guard agentScanned else { return "尚未扫描本机智能体" }
+        if agentFindings.isEmpty { return "本机未检测到智能体" }
+        return "本机 \(agentFindings.count) 个 · 可接入 \(bridgedAgents.count) 个"
     }
 
     private func fetchHealth() {
@@ -968,13 +1003,14 @@ struct PanelView: View {
 // 卡片沿用面板的 4% 前景填充；只有一种强调色，其余是中性灰与语义色。
 
 enum Page: String, CaseIterable, Identifiable {
-    case overview, credential, models, requests, settings
+    case overview, agents, credential, models, requests, settings
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .overview: return "概览"
+        case .agents: return "智能体"
         case .credential: return "凭据"
         case .models: return "模型"
         case .requests: return "请求"
@@ -985,6 +1021,7 @@ enum Page: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .overview: return "square.grid.2x2"
+        case .agents: return "square.stack.3d.up"
         case .credential: return "key"
         case .models: return "cpu"
         case .requests: return "clock.arrow.circlepath"
@@ -1151,6 +1188,7 @@ struct MainView: View {
                     .font(WinTok.F.screen)
                 switch model.page {
                 case .overview: overviewPage
+                case .agents: agentsPage
                 case .credential: credentialPage
                 case .models: modelsPage
                 case .requests: requestsPage
@@ -1207,6 +1245,26 @@ struct MainView: View {
                 }
             }
 
+            Card("本机智能体") {
+                VStack(alignment: .leading, spacing: Tok.Sp.s) {
+                    HStack(spacing: Tok.Sp.s) {
+                        Image(systemName: "square.stack.3d.up")
+                            .font(.system(size: 13))
+                            .foregroundStyle(.secondary)
+                        Text(model.agentSummaryText)
+                            .font(.body)
+                        Spacer(minLength: Tok.Sp.s)
+                        ActionButton("查看全部") { model.page = .agents }
+                    }
+                    if model.agentScanned, !model.agentFindings.isEmpty {
+                        Text(agentNamesLine)
+                            .font(Tok.F.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+            }
+
             Card("快捷操作") {
                 HStack(spacing: Tok.Sp.s) {
                     ActionButton("复制 Base URL") { model.copyBaseURL() }
@@ -1216,6 +1274,96 @@ struct MainView: View {
                 }
             }
         }
+    }
+
+    /// 就绪态「智能体」页：把本机探测结果和「哪些已经暴露 API」摆在明面上。
+    private var agentsPage: some View {
+        VStack(alignment: .leading, spacing: WinTok.Sp.m) {
+            Card("暴露状态") {
+                VStack(spacing: Tok.Sp.s) {
+                    WideRow(label: "本地 API", value: model.health.reachable ? "已暴露" : "未暴露",
+                            tone: model.health.reachable ? .ok : .warn)
+                    WideRow(label: "Base URL", value: bridgeURL + "/v1", mono: true)
+                    WideRow(label: "API Key", value: model.keyExists ? "已生成" : "未生成",
+                            tone: model.keyExists ? .ok : .warn)
+                    WideRow(label: "接入的智能体", value: bridgedAgentText)
+                }
+            }
+
+            Card("本机检测到的智能体") {
+                VStack(alignment: .leading, spacing: 0) {
+                    if model.agentScanning {
+                        HStack(spacing: Tok.Sp.s) {
+                            Text("正在扫描本机…")
+                                .font(Tok.F.caption)
+                                .foregroundStyle(.secondary)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.vertical, Tok.Sp.s)
+                    }
+
+                    let list = model.agentFindings
+                    ForEach(Array(list.enumerated()), id: \.element.id) { index, agent in
+                        if index > 0 { Divider().opacity(0.25) }
+                        agentRow(agent)
+                    }
+
+                    if model.agentScanned, list.isEmpty {
+                        Text("没有检测到已安装的智能体。可重新扫描，或在设置里再跑一遍引导。")
+                            .font(Tok.F.caption)
+                            .foregroundStyle(.secondary)
+                            .padding(.vertical, Tok.Sp.s)
+                    }
+
+                    Divider().opacity(0.25)
+                    HStack(spacing: Tok.Sp.s) {
+                        ActionButton(model.agentScanning ? "扫描中…" : "重新扫描") { model.scanAgents() }
+                        Spacer(minLength: 0)
+                        Text("只检查安装路径，不读取任何凭据")
+                            .font(Tok.F.caption)
+                            .foregroundStyle(.tertiary)
+                    }
+                    .padding(.top, Tok.Sp.s)
+                }
+            }
+        }
+        .onAppear {
+            if !model.agentScanned, !model.agentScanning { model.scanAgents() }
+        }
+    }
+
+    private var bridgedAgentText: String {
+        if let agent = model.bridgedAgents.first { return agent.name }
+        return "—"
+    }
+
+    private var agentNamesLine: String {
+        model.agentFindings.map(\.name).joined(separator: " · ")
+    }
+
+    private func agentRow(_ agent: AgentFinding) -> some View {
+        HStack(alignment: .center, spacing: Tok.Sp.m) {
+            Image(systemName: agent.symbol)
+                .font(.system(size: 15))
+                .frame(width: 22)
+                .foregroundStyle(agent.bridged ? Color.accentColor : Color.secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: Tok.Sp.s) {
+                    Text(agent.name)
+                        .font(WinTok.F.title)
+                    Pill(text: agent.pillText, tone: agent.pillTone)
+                    Spacer(minLength: 0)
+                    Pill(text: agent.bridged ? "已暴露 API" : "仅检测到",
+                         tone: agent.bridged ? .accent : .muted)
+                }
+                Text(agent.detail)
+                    .font(Tok.F.monoSmall)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+        }
+        .padding(.vertical, 6)
     }
 
     private var credentialPage: some View {
@@ -2056,6 +2204,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     private var timer: Timer?
     private var panel: NSHostingController<PanelView>!
     private var mainWindow: NSWindow?
+    /// 最近一次真正应用过的窗口模式（false = 就绪态，true = 引导态）；用于避免重复套用几何尺寸。
+    private var lastAppliedWindowMode: Bool?
     private var handoffObserver: NSObjectProtocol?
 
     /// 第二个实例（双击 app / open -a）用来通知首个实例「把窗口打开」。
@@ -2067,6 +2217,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         let myPid = ProcessInfo.processInfo.processIdentifier
         let snapshotMode = ProcessInfo.processInfo.environment["COWBELL_SNAPSHOT"] != nil
             || ProcessInfo.processInfo.environment["COWBELL_WINDOW_SNAPSHOT"] != nil
+            || ProcessInfo.processInfo.environment["COWBELL_SELFTEST_STATUS"] == "1"
         let sameBundle = NSRunningApplication.runningApplications(withBundleIdentifier: "com.hu.cowbell.menubar")
         if !snapshotMode, sameBundle.contains(where: { $0.processIdentifier != myPid }) {
             DistributedNotificationCenter.default().postNotificationName(
@@ -2080,13 +2231,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             self?.showMainWindow()
         }
 
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        // 固定长度：.variableLength 在图片尚未布局时会把宽度压成 0，图标就“看不见”了。
+        statusItem = NSStatusBar.system.statusItem(withLength: 24)
         if let button = statusItem.button {
-            button.image = Self.dotImage(color: .systemGray)
+            button.image = Self.dotImage(color: Self.dotColor(model.health))
+            button.imageScaling = .scaleNone
             button.imagePosition = .imageOnly
             button.target = self
             button.action = #selector(togglePanel)
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+            button.toolTip = "Cowbell"
         }
 
         model.onHealthChange = { [weak self] health in
@@ -2108,7 +2262,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         timer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
             guard let self else { return }
             let windowVisible = self.mainWindow?.isVisible ?? false
+            // 保险措施：刷新会让 SwiftUI 重渲染，NSHostingController 有把自身理想尺寸
+            // 反推给窗口的风险（用户报的「缩放后自己弹回」）。刷新前记录窗口几何，
+            // 刷新后若窗口被程序性改动（且用户没在拖拽），立即还原；再补一次异步
+            // 校验兜住下一个 runloop 才生效的尺寸推送。
+            let pinnedFrame = self.mainWindow?.frame
             self.model.refresh(refreshStats: self.popover.isShown || windowVisible)
+            self.restorePinnedFrame(pinnedFrame)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                self?.restorePinnedFrame(pinnedFrame)
+            }
         }
 
         // 开发辅助：以 COWBELL_OPEN_PANEL=1 启动时自动展开面板，便于截图核对。
@@ -2125,6 +2288,65 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             }
         }
 
+        // 回归自测：COWBELL_SELFTEST_STATUS=1 打印状态项的真实状态（是否可见、按钮与
+        // 所在窗口几何、图标像素尺寸与平均色），用来在不依赖录屏权限的情况下核对
+        // 「菜单栏图标到底有没有、是不是真的画出了有色圆点」。
+        if ProcessInfo.processInfo.environment["COWBELL_SELFTEST_STATUS"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                guard let self else { NSApp.terminate(nil); return }
+                let item = self.statusItem
+                let button = item?.button
+                let win = button?.window
+                var size = "nil"
+                var mean = "nil"
+                var opaquePixels = 0
+                if let img = button?.image, let tiff = img.tiffRepresentation,
+                   let rep = NSBitmapImageRep(data: tiff) {
+                    var r = 0.0, g = 0.0, b = 0.0, n = 0.0
+                    for y in stride(from: 0, to: rep.pixelsHigh, by: 2) {
+                        for x in stride(from: 0, to: rep.pixelsWide, by: 2) {
+                            guard let c = rep.colorAt(x: x, y: y) else { continue }
+                            if c.alphaComponent > 0.5 {
+                                r += Double(c.redComponent)
+                                g += Double(c.greenComponent)
+                                b += Double(c.blueComponent)
+                                n += 1
+                            }
+                        }
+                    }
+                    opaquePixels = Int(n)
+                    size = "\(rep.pixelsWide)x\(rep.pixelsHigh)"
+                    if n > 0 {
+                        mean = String(format: "r%.2f g%.2f b%.2f", r / n, g / n, b / n)
+                    }
+                }
+                let bf = button?.frame ?? .zero
+                let wf = win?.frame ?? .zero
+                let screenFrame = win?.screen?.frame ?? .zero
+                print("SELFTEST_STATUS itemExists=\(item != nil) "
+                    + "isVisible=\(item?.isVisible.description ?? "nil") "
+                    + "length=\(Int(item?.length ?? -1)) "
+                    + "button=\(Int(bf.origin.x)),\(Int(bf.origin.y)) \(Int(bf.width))x\(Int(bf.height)) "
+                    + "windowVisible=\(win?.isVisible.description ?? "nil") "
+                    + "window=\(Int(wf.origin.x)),\(Int(wf.origin.y)) \(Int(wf.width))x\(Int(wf.height)) "
+                    + "screenHeight=\(Int(screenFrame.height)) "
+                    + "imageSize=\(size) opaqueSamples=\(opaquePixels) mean=\(mean) "
+                    + "isTemplate=\(button?.image?.isTemplate.description ?? "nil")")
+                // 把状态项所在窗口自身的绘制内容存成 PNG，核对圆点确实被画出来。
+                if let path = ProcessInfo.processInfo.environment["COWBELL_SELFTEST_STATUS_PNG"],
+                   let cv = win?.contentView, let rep = cv.bitmapImageRepForCachingDisplay(in: cv.bounds) {
+                    cv.cacheDisplay(in: cv.bounds, to: rep)
+                    if let data = rep.representation(using: .png, properties: [:]) {
+                        try? data.write(to: URL(fileURLWithPath: path))
+                        print("SELFTEST_STATUS_PNG \(path) \(rep.pixelsWide)x\(rep.pixelsHigh)")
+                    }
+                }
+                fflush(stdout)
+                NSApp.terminate(nil)
+            }
+            return
+        }
+
         // 开发辅助：COWBELL_WINDOW_SNAPSHOT=<png 路径> 时把主窗口渲染成 PNG 后退出，
         // 用于不依赖录屏权限的视觉核对。COWBELL_WINDOW_PAGE 可指定要截哪一页。
         if let path = ProcessInfo.processInfo.environment["COWBELL_WINDOW_SNAPSHOT"] {
@@ -2138,6 +2360,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
                 self?.buildMainWindow()
                 self?.mainWindow?.orderFrontRegardless()
+                // 回归自测：COWBELL_SELFTEST_RESIZE=1 时先把窗口拉大，再触发一次刷新，
+                // 然后打印刷新前后的窗口尺寸。用来验证「缩放后自己弹回」不再复现。
+                if ProcessInfo.processInfo.environment["COWBELL_SELFTEST_RESIZE"] == "1" {
+                    let before = self?.mainWindow?.frame.size ?? .zero
+                    self?.mainWindow?.setContentSize(NSSize(width: 1000, height: 700))
+                    let resized = self?.mainWindow?.frame.size ?? .zero
+                    self?.model.refresh(refreshStats: true)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                        self?.model.refresh(refreshStats: true)
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+                        let after = self?.mainWindow?.frame.size ?? .zero
+                        print("SELFTEST_RESIZE default=\(Int(before.width))x\(Int(before.height)) "
+                            + "resized=\(Int(resized.width))x\(Int(resized.height)) "
+                            + "afterRefresh=\(Int(after.width))x\(Int(after.height))")
+                        self?.writeWindowSnapshot(to: path)
+                        NSApp.terminate(nil)
+                    }
+                    return
+                }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
                     self?.writeWindowSnapshot(to: path)
                     NSApp.terminate(nil)
@@ -2225,6 +2467,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 
         let root = MainView(model: model)
         let controller = NSHostingController(rootView: root)
+        // 关键修复：NSHostingController 默认会把自己的首选尺寸持续「推」给窗口，
+        // SwiftUI 内容一重渲染（15 秒刷新、健康变化）就会把用户拉好的窗口打回原形，
+        // 表现为「缩放窗口后一直自己弹回」。只保留最小尺寸约束，其余交给用户。
+        if #available(macOS 13.0, *) {
+            controller.sizingOptions = [.minSize]
+        }
         let window = NSWindow(contentViewController: controller)
         window.title = "Cowbell"
         window.subtitle = bridgeURL
@@ -2235,29 +2483,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         window.isReleasedWhenClosed = false
         if model.onboarding {
             window.contentMinSize = NSSize(width: 560, height: 560)
-            window.setContentSize(NSSize(width: 560, height: 560))
         } else {
             window.contentMinSize = NSSize(width: 720, height: 520)
-            window.setContentSize(NSSize(width: 820, height: 580))
         }
-        window.center()
-        window.setFrameAutosaveName(model.onboarding ? "CowbellOnboardWindow" : "CowbellMainWindow")
+        // 自动记忆的尺寸名必须放在手动设尺寸之前：先让它恢复上次的窗口框，
+        // 只有恢复不到时才用默认尺寸 + 居中。原来的顺序是先 center 再挂
+        // autosave 名，导致每次重建窗口都会把用户的尺寸盖掉。
+        let autosaveName = model.onboarding ? "CowbellOnboardWindow" : "CowbellMainWindow"
+        window.setFrameAutosaveName(autosaveName)
+        if !window.setFrameUsingName(autosaveName) {
+            if model.onboarding {
+                window.setContentSize(NSSize(width: 560, height: 560))
+            } else {
+                window.setContentSize(NSSize(width: 820, height: 580))
+            }
+            window.center()
+        }
         window.delegate = self
         mainWindow = window
     }
 
+    /// 刷新期间的几何守护：只还原「非用户操作」造成的窗口尺寸/位置变化。
+    /// 用户正在拖拽（inLiveResize）时完全不动，避免打断缩放。
+    private func restorePinnedFrame(_ pinned: NSRect?) {
+        guard let window = mainWindow, !window.inLiveResize,
+              let pinned, window.frame != pinned else { return }
+        window.setFrame(pinned, display: false)
+    }
+
     /// 引导 ⇆ 就绪切换时调整窗口：引导态固定 560×560 不可缩放，就绪态恢复自由尺寸。
+    /// 幂等保护：模式没变就完全不动窗口，避免重复触发时覆盖用户当前尺寸。
     private func applyWindowMode() {
         guard let window = mainWindow else { return }
-        if model.onboarding {
+        let onboarding = model.onboarding
+        if lastAppliedWindowMode == onboarding { return }
+        lastAppliedWindowMode = onboarding
+        if onboarding {
             window.styleMask.remove(.resizable)
             window.contentMinSize = NSSize(width: 560, height: 560)
             window.setContentSize(NSSize(width: 560, height: 560))
         } else {
             window.contentMinSize = NSSize(width: 720, height: 520)
-            window.setContentSize(NSSize(width: 820, height: 580))
             window.styleMask.insert(.resizable)
-            window.center()
+            let autosaveName = "CowbellMainWindow"
+            window.setFrameAutosaveName(autosaveName)
+            if !window.setFrameUsingName(autosaveName) {
+                window.setContentSize(NSSize(width: 820, height: 580))
+                window.center()
+            }
         }
     }
 
@@ -2273,6 +2546,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         if (notification.object as? NSWindow) === mainWindow {
             mainWindow?.contentViewController = nil
             mainWindow = nil
+            lastAppliedWindowMode = nil
         }
     }
 
@@ -2341,14 +2615,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         return .systemGreen
     }
 
+    /// 菜单栏状态点。菜单栏按钮是 layer-backed 的，lockFocus 拿到的是
+    /// NSCGImageSnapshotRep，在部分系统上画不出像素（表现为「图标不显示」），
+    /// 所以这里显式用 NSBitmapImageRep 光栅化，2x 采样保证 Retina 下清晰。
     static func dotImage(color: NSColor) -> NSImage {
-        let size = NSSize(width: 12, height: 12)
-        let image = NSImage(size: size)
-        image.lockFocus()
-        color.setFill()
-        NSBezierPath(ovalIn: NSRect(x: 2.5, y: 2.5, width: 7, height: 7)).fill()
-        image.unlockFocus()
+        let point = NSSize(width: 14, height: 14)
+        let scale: CGFloat = 2
+        let px = Int(point.width * scale)
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: px, pixelsHigh: px,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        ) else {
+            let fallback = NSImage(size: point)
+            fallback.isTemplate = false
+            return fallback
+        }
+        rep.size = point
+
+        NSGraphicsContext.saveGraphicsState()
+        if let ctx = NSGraphicsContext(bitmapImageRep: rep) {
+            NSGraphicsContext.current = ctx
+            ctx.shouldAntialias = true
+            color.setFill()
+            let inset: CGFloat = 2
+            NSBezierPath(ovalIn: NSRect(x: inset, y: inset,
+                                       width: point.width - inset * 2,
+                                       height: point.height - inset * 2)).fill()
+            ctx.flushGraphics()
+        }
+        NSGraphicsContext.restoreGraphicsState()
+
+        let image = NSImage(size: point)
+        image.addRepresentation(rep)
         image.isTemplate = false
+        image.accessibilityDescription = "Cowbell 状态"
         return image
     }
 }

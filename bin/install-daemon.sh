@@ -144,7 +144,9 @@ cat > "$PLIST" <<PLISTEOF
     <string>$DEST/bin/launch.sh</string>
   </array>
   <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><true/>
+  <!-- 只在异常退出后拉起：正常「退出 Cowbell」不该被 launchd 立刻重启 -->
+  <key>KeepAlive</key>
+  <dict><key>SuccessfulExit</key><false/></dict>
   <key>ThrottleInterval</key><integer>10</integer>
   <key>StandardOutPath</key><string>/tmp/cowbell.out.log</string>
   <key>StandardErrorPath</key><string>/tmp/cowbell.err.log</string>
@@ -209,7 +211,9 @@ if [ "$NO_MENUBAR" -eq 0 ]; then
   <key>ProgramArguments</key>
   <array><string>$MENU_APP/Contents/MacOS/Cowbell</string></array>
   <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><true/>
+  <!-- 只在异常退出后拉起：正常「退出 Cowbell」不该被 launchd 立刻重启 -->
+  <key>KeepAlive</key>
+  <dict><key>SuccessfulExit</key><false/></dict>
   <key>ThrottleInterval</key><integer>10</integer>
 </dict></plist>
 MENUEOF
