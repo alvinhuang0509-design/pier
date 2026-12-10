@@ -1228,8 +1228,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     private var timer: Timer?
     private var panel: NSHostingController<PanelView>!
     private var mainWindow: NSWindow?
+    private var handoffObserver: NSObjectProtocol?
+
+    /// 第二个实例（双击 app / open -a）用来通知首个实例「把窗口打开」。
+    static let showWindowNote = Notification.Name("com.hu.cowbell.show-window")
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // 单实例：boot 由 launchd 起一份常驻进程；用户双击 app 时若已有实例在跑，
+        // 就只发一条跨进程通知请它开窗，然后自身退出，不再出现第二个菜单栏图标。
+        let myPid = ProcessInfo.processInfo.processIdentifier
+        let sameBundle = NSRunningApplication.runningApplications(withBundleIdentifier: "com.hu.cowbell.menubar")
+        if sameBundle.contains(where: { $0.processIdentifier != myPid }) {
+            DistributedNotificationCenter.default().postNotificationName(
+                Self.showWindowNote, object: nil, userInfo: nil, deliverImmediately: true)
+            NSApp.terminate(nil)
+            return
+        }
+        handoffObserver = DistributedNotificationCenter.default().addObserver(
+            forName: Self.showWindowNote, object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.showMainWindow()
+        }
+
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = statusItem.button {
             button.image = Self.dotImage(color: .systemGray)
@@ -1356,6 +1376,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             mainWindow?.contentViewController = nil
             mainWindow = nil
         }
+    }
+
+    /// 用户再次双击 app、或在 Finder 里「打开」本 app 时，LaunchServices 会给已有实例
+    /// 发 reopen 事件（LSUIElement 应用不会自动亮窗口），这里把它变成「打开主窗口」。
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showMainWindow()
+        return true
     }
 
     @objc private func togglePanel() {
