@@ -286,6 +286,33 @@ COWBELL_WINDOW_SNAPSHOT=/tmp/win.png COWBELL_WINDOW_PAGE=requests \
 
 `COWBELL_WINDOW_PAGE` 取 `overview` / `credential` / `models` / `requests` / `settings`。
 
+## 首次引导（v1.3.0）
+
+第一次双击 `Cowbell.app`（本机还没有 API Key 时），主窗口变成一个固定 560×560 的引导流程；
+完成或退出引导后恢复成可缩放的主窗口。已装过 Key 的机器不受影响。
+
+四步引导，底部固定 footer（日志 / 配置 / 重启 / 退出全程可用）：
+
+| 步骤 | 内容 |
+| --- | --- |
+| 开始 | Cowbell 图标 + 两句话说明：扫描只读本机应用与配置目录的存在性，不联网、不读内容；「扫描本机智能体」或「手动添加」 |
+| 扫描 | 进度轮换文案（Claude Code / Codex / Cursor / Windsurf / Gemini CLI / Goose / TeleAgent 等 8 种），逐个点亮发现的行；可随时取消，已找到的保留 |
+| 选择 | 单击选中、双击前进；只有 TeleAgent 标「可接入」，其余灰化为「仅识别」；空态给出安装指引与 `questionmark.folder` 插画；扫描失败有橙色告警与重试 |
+| 配置 | 面包屑（扫描 → 选择 → 配置）；只读 Base URL + 复制；API Key 掩码显示、eye 切换、`doc.on.doc → checkmark` 1.2s 复制反馈；「重新生成」带 NSAlert 二次确认；可折叠的 curl 示例（含 curl / Codex / Claude Code 三种标签）；点「完成并启动」前实测 `/healthz` |
+
+- 安全边界：扫描**只做存在性检查**（`FileManager.fileExists`），不解析、不打印、不复用任何凭据文件；
+  引导全程不发起 chat 请求。
+- 快速核对某一页（同主窗口快照钩子）：
+
+  ```bash
+  COWBELL_OPEN_WINDOW=1 COWBELL_WINDOW_SNAPSHOT=/tmp/ob.png COWBELL_WINDOW_PAGE=config \
+    ~/Applications/Cowbell.app/Contents/MacOS/Cowbell
+  # COWBELL_WINDOW_PAGE 取 empty / scanning / results / config
+  # 结果页想带真实扫描行：再加 COWBELL_FINDINGS=1
+  ```
+
+交互与视觉规格的完整定义在 <docs/ui-flow.md>。
+
 ## 应用图标
 
 ![Cowbell 图标](icon/AppIcon-1024.png)
