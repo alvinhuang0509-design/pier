@@ -1,13 +1,13 @@
 {
-  "name": "cowbell",
-  "version": "0.1.0",
-  "description": "Expose TeleAgent (星辰超级智能体) as a local OpenAI-compatible API, sharing the logged-in account",
+  "name": "pier",
+  "version": "1.7.1",
+  "description": "Local OpenAI-compatible bridges for TeleAgent, WorkBuddy and ChatGPT via Codex",
   "type": "module",
-  "bin": { "cowbell": "server.mjs" },
+  "bin": { "pier": "server.mjs" },
   "engines": { "node": ">=22.19.0" },
   "scripts": {
     "start": "node server.mjs",
-    "test": "node tests/smoke.test.mjs"
+    "test": "node --test tests/*.test.mjs"
   },
   "license": "MIT"
 }

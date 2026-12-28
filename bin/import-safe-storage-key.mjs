@@ -12,7 +12,7 @@
  * token.json，永远不再碰钥匙串。
  *
  * 用法（在你自己的 Terminal 里跑一次，弹窗时点「始终允许」）：
- *   node bin/import-safe-storage-key.mjs                 # 默认 ~/.config/cowbell/safe-storage.key
+ *   node bin/import-safe-storage-key.mjs                 # 默认 ~/.config/pier/safe-storage.key
  *   node bin/import-safe-storage-key.mjs --out /path/to/key
  *   KEYCHAIN_SERVICE='TeleAgent Safe Storage' node bin/import-safe-storage-key.mjs
  *
@@ -37,7 +37,7 @@ for (let i = 0; i < args.length; i++) {
     process.exit(0);
   }
 }
-const target = outPath || resolve(homedir(), '.config/cowbell/safe-storage.key');
+const target = outPath || resolve(homedir(), '.config/pier/safe-storage.key');
 const service = process.env.KEYCHAIN_SERVICE || 'TeleAgent Safe Storage';
 const timeoutMs = Number(process.env.KEYCHAIN_TIMEOUT_MS) || 60_000; // 交互弹窗需要时间，比运行时长
 

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" role="img" aria-labelledby="t">
+<title id="t">pier — 16px 专用重绘（单色，描边加粗到 3.3）</title>
+<rect width="16" height="16" rx="3.5" fill="#F4F3EE"/>
+<path d="M 10.5 10.9 A 4.45 4.45 0 1 1 10.5 5.1" fill="none" stroke="#1B3A34" stroke-width="3.3" stroke-linecap="butt"/>
+<rect x="10.6" y="6.7" width="2.6" height="2.8" rx="0.6" fill="#1B3A34"/>
+</svg>

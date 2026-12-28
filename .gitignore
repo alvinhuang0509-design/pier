@@ -5,5 +5,9 @@ node_modules/
 # 本地配置与密钥永不入库
 *.key
 api-key
+openai-api-key
 install-id
 node-path
+
+# 安装镜像按需构建（sh bin/build-dmg.sh），不入库：体积大且可由源码完全重现
+dist/*.dmg

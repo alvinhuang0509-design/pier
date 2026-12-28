@@ -3,6 +3,8 @@
  * Run: node tests/smoke.test.mjs
  */
 import { strict as assert } from 'node:assert';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -32,10 +34,11 @@ const exp = tokenExpiresAtMs('t:eyJhbGciOiJIUzI1NiJ9.eyJleHAiOjE3OTkyMjE3OTB9.c2
 assert.equal(exp, 1799221790000);
 
 // --- server HTTP surface, using a synthetic token so no store is needed
+const home = mkdtempSync(join(tmpdir(), 'pier-smoke-'));
 const port = 18642 + Math.floor(Math.random() * 500);
 const child = spawn(process.execPath, [join(root, 'server.mjs'), '--port', String(port), '--api-key', 'k'], {
   env: {
-    ...process.env,
+    HOME: home, PATH: process.env.PATH, PROVIDER: 'teleagent',
     TELEAGENT_TOKEN: 't:a.b.c',
     TELEAGENT_INSTALL_ID: 'test-install',
     // 隔离本机桌面端凭据，保证测试确定性走 env 回退链
@@ -101,4 +104,5 @@ try {
   console.log('smoke ok');
 } finally {
   child.kill();
+  rmSync(home, { recursive: true, force: true });
 }

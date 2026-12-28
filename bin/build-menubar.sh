@@ -1,14 +1,14 @@
 #!/bin/sh
-# build-menubar.sh — 把 menubar/Cowbell.swift 编译成 .app（无需 Xcode 工程）
+# build-menubar.sh — 把 menubar/Pier.swift 编译成 .app（无需 Xcode 工程）
 #
-# 产物：dist/Cowbell.app（通用二进制，macOS 13+，ad-hoc 签名）
+# 产物：dist/Pier.app（通用二进制，macOS 13+，ad-hoc 签名）
 # 用法：sh bin/build-menubar.sh [输出目录]
 set -eu
 
 DIR="$(cd "$(dirname "$0")/.." && pwd)"
-SRC="$DIR/menubar/Cowbell.swift"
+SRC="$DIR/menubar/Pier.swift"
 OUT="${1:-$DIR/dist}"
-APP="$OUT/Cowbell.app"
+APP="$OUT/Pier.app"
 MACOS="$APP/Contents/MacOS"
 
 command -v swiftc >/dev/null || { echo "缺少 swiftc：请安装 Xcode Command Line Tools（xcode-select --install）"; exit 1; }
@@ -23,23 +23,23 @@ echo "编译 arm64 …"
 swiftc -O -swift-version 5 -target arm64-apple-macos13 -o "$TMP/arm64" "$SRC"
 echo "编译 x86_64 …"
 swiftc -O -swift-version 5 -target x86_64-apple-macos13 -o "$TMP/x86_64" "$SRC"
-lipo -create "$TMP/arm64" "$TMP/x86_64" -output "$MACOS/Cowbell"
-chmod 755 "$MACOS/Cowbell"
+lipo -create "$TMP/arm64" "$TMP/x86_64" -output "$MACOS/Pier"
+chmod 755 "$MACOS/Pier"
 
 cat > "$APP/Contents/Info.plist" <<'PLISTEOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>CFBundleName</key><string>Cowbell</string>
-  <key>CFBundleDisplayName</key><string>Cowbell</string>
-  <key>CFBundleIdentifier</key><string>com.hu.cowbell.menubar</string>
-  <key>CFBundleExecutable</key><string>Cowbell</string>
+  <key>CFBundleName</key><string>Pier</string>
+  <key>CFBundleDisplayName</key><string>Pier</string>
+  <key>CFBundleIdentifier</key><string>com.hu.pier.menubar</string>
+  <key>CFBundleExecutable</key><string>Pier</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.4.0</string>
-  <key>CFBundleVersion</key><string>4</string>
+  <key>CFBundleShortVersionString</key><string>1.7.1</string>
+  <key>CFBundleVersion</key><string>9</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
-  <key>LSUIElement</key><true/>
+  <key>LSUIElement</key><false/>
   <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLISTEOF
@@ -59,4 +59,4 @@ printf '{"swift_sha256":"%s","built_at":"%s"}\n' "$SWIFT_SHA" "$(date -u +%Y-%m-
 codesign --force --sign - "$APP" >/dev/null 2>&1 || echo "（ad-hoc 签名跳过；本机运行不受影响）"
 
 echo "完成：$APP"
-lipo -archs "$MACOS/Cowbell"
+lipo -archs "$MACOS/Pier"
